@@ -218,7 +218,7 @@ static int unblock_arp(int hSocket) {
          * as we don't want to interfere with normal operation
          */
         schedule_packet(&stResponse, sizeof(struct ether_arp), &stSockAddr);
-    } else if (stRequest.arp_op == ARPOP_REPLY) {
+    } else if (ntohs(stRequest.arp_op) == ARPOP_REPLY) {
         /*
          * detected an arp reply from a peer
          * look through the scheduled packets and cancel everything
@@ -234,9 +234,11 @@ _next:
             /* cast packet */
             lpPacket = (struct ether_arp *)((*lpCursor)->abBuffer);
             if (
-                /* check source and destination ip address */
-                memcmp(lpPacket->arp_tpa, stRequest.arp_spa, sizeof(in_addr_t)) == 0 &&
-                memcmp(lpPacket->arp_spa, stRequest.arp_tpa, sizeof(in_addr_t)) == 0
+                /*
+                 * the scheduled spoofed reply claims the address in its arp_spa field.
+                 * if the real owner of that address just replied, don't spoof it.
+                 */
+                memcmp(lpPacket->arp_spa, stRequest.arp_spa, sizeof(in_addr_t)) == 0
             ) {
                 /* found a match with a scheduled packet -- cancel it */
                 lpDelete = *lpCursor;
@@ -437,7 +439,7 @@ static int unblock_ipv6(int hSocket) {
          */
         for (lpCursor = &g_lpScheduled; (*lpCursor) != NULL; lpCursor = &(*lpCursor)->lpNext) {
 _next:
-            if ((*lpCursor)->stDestSockAddr.sll_protocol != ETH_P_IPV6) {
+            if ((*lpCursor)->stDestSockAddr.sll_protocol != htons(ETH_P_IPV6)) {
                 /* not an ipv6 packet */
                 continue;
             }
@@ -445,9 +447,11 @@ _next:
             /* cast packet */
             lpPacket = (neighbor_packet_t *)((*lpCursor)->abBuffer);
             if (
-                /* check source and destination ip address */
-                memcmp(&lpPacket->abTargetAddr, &stRequest.abTargetAddr, sizeof(struct in6_addr)) == 0 &&
-                memcmp(&lpPacket->ip6_dst, &stRequest.ip6_src, sizeof(struct in6_addr)) == 0
+                /*
+                 * the scheduled spoofed advertisement claims abTargetAddr.
+                 * if the real owner just advertised that address, don't spoof it.
+                 */
+                memcmp(&lpPacket->abTargetAddr, &stRequest.abTargetAddr, sizeof(struct in6_addr)) == 0
             ) {
                 /* found a match with a scheduled packet -- cancel it */
                 lpDelete = *lpCursor;
