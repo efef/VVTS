@@ -21,12 +21,15 @@
 int g_hSocket = -1;
 
 static int write_complete(int hSocket, void *lpBuf, unsigned int dwSize) {
-    int dwBytesWritten;
+    ssize_t dwBytesWritten;
     unsigned int dwOffset = 0;
 
     while (dwOffset != dwSize) {
-        dwBytesWritten = write (hSocket, lpBuf, dwSize);
-        if (dwBytesWritten < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        dwBytesWritten = write(hSocket, (unsigned char *)lpBuf + dwOffset, dwSize - dwOffset);
+        if (dwBytesWritten < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+                continue;
+            }
             break;
         } else if (dwBytesWritten == 0) {
             break;
@@ -89,8 +92,14 @@ int main(int argc, char *argv[]) {
         }
 
         wPacketSize = htons(dwBytesRecvd);
-        write_complete(1, &wPacketSize, sizeof(wPacketSize));
-        write_complete(1, lpPacket, dwBytesRecvd);
+        if (
+            write_complete(1, &wPacketSize, sizeof(wPacketSize)) != sizeof(wPacketSize) ||
+            write_complete(1, lpPacket, dwBytesRecvd) != (unsigned int)dwBytesRecvd
+        ) {
+            /* a partially written frame would desynchronise the length-prefixed stream */
+            fprintf_flush(stderr, "[-] unable to write to stdout: %s\n", strerror(errno));
+            break;
+        }
     }
 
 _error:
