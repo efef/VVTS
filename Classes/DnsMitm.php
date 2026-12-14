@@ -299,10 +299,19 @@ class DnsMitm extends Subscribable implements IUnblockable {
             } else {
                 /* forward DNS query */
                 self::Log("query from %s: %s -> forwarding to %s", $szPeer, self::DescribeQuery($abBuf), $this->szNextDns);
-                if (isset($this->aTransactionMap[$wTransactionId])) {
-                    self::Log("WARNING: transaction id 0x%04x already pending; earlier query will lose its answer", $wTransactionId);
+                /*
+                 * clients choose their own transaction ids, so two clients (or a hostile one)
+                 * can use the same id. give every forwarded query its own unused upstream id
+                 * and restore the client's id when the answer comes back.
+                 */
+                $wUpstreamId = $this->AllocateUpstreamId();
+                if ($wUpstreamId === false) {
+                    self::Log("dropping query from %s: too many queries pending", $szPeer);
+                    return;
                 }
-                $this->aTransactionMap[$wTransactionId] = new DnsTransactionMapEntry($hSocket, $szPeer, intval(microtime(1) * 1000) + 10000);
+                $this->aTransactionMap[$wUpstreamId] = new DnsTransactionMapEntry($hSocket, $szPeer, intval(microtime(1) * 1000) + 10000, $wTransactionId);
+                $abBuf[0] = chr($wUpstreamId >> 8);
+                $abBuf[1] = chr($wUpstreamId & 0xff);
                 error_clear_last();
                 $res = @stream_socket_sendto($this->hClientSocket, $abBuf, 0, $this->szNextDns . ":53");
                 if ($res === false || $res < 0) { self::Log("send to upstream %s failed: %s", $this->szNextDns, self::LastPhpError()); }
@@ -312,11 +321,25 @@ class DnsMitm extends Subscribable implements IUnblockable {
             if (!isset($this->aTransactionMap[$wTransactionId])) {
                 self::Log("response from upstream with unknown id: %s (late, duplicate, or already timed out)", self::DescribeQuery($abBuf));
             } else {
-                self::Log("response from upstream: %s -> to %s", self::DescribeQuery($abBuf), $this->aTransactionMap[$wTransactionId]->szPeer);
-                stream_socket_sendto($this->aTransactionMap[$wTransactionId]->hSocket, $abBuf, 0, $this->aTransactionMap[$wTransactionId]->szPeer);
+                $oEntry = $this->aTransactionMap[$wTransactionId];
+                $abBuf[0] = chr($oEntry->wClientId >> 8);
+                $abBuf[1] = chr($oEntry->wClientId & 0xff);
+                self::Log("response from upstream: %s -> to %s", self::DescribeQuery($abBuf), $oEntry->szPeer);
+                stream_socket_sendto($oEntry->hSocket, $abBuf, 0, $oEntry->szPeer);
                 unset($this->aTransactionMap[$wTransactionId]);
             }
         }
+    }
+
+    /* pick an unused, unpredictable transaction id for a query forwarded upstream */
+    function AllocateUpstreamId() {
+        if (count($this->aTransactionMap) >= 0x10000) {
+            return false;
+        }
+        do {
+            $wId = random_int(0, 0xffff);
+        } while (isset($this->aTransactionMap[$wId]));
+        return $wId;
     }
 
     function Teardown() {
