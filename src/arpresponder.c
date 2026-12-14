@@ -75,6 +75,10 @@ static scheduled_packet_t **g_lpScheduledTail = &g_lpScheduled;
 static void schedule_packet(void *lpBuffer, unsigned int dwSize, struct sockaddr_ll *lpDestAddr) {
     struct timespec stTimeSpec;
     scheduled_packet_t *lpPacket = malloc(sizeof(scheduled_packet_t));
+    if (lpPacket == NULL) {
+        fprintf_flush(stderr, "[-] out of memory, not scheduling packet\n");
+        return;
+    }
     if (clock_gettime(CLOCK_MONOTONIC, &stTimeSpec) == -1) {
         stTimeSpec.tv_sec = 0;
         stTimeSpec.tv_nsec = 0;

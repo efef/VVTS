@@ -560,6 +560,21 @@ _error:
 
     }
 
+    /*
+     * values below end up in generated hostapd/udhcpd/radvd config files, one
+     * setting per line. a newline (or other control character) in a value would
+     * let it add arbitrary settings to those files, so reject them here.
+     */
+    static function RequireConfigValue($szSetting, $szValue, $szPattern = null) {
+        if (preg_match('/[\x00-\x1f\x7f]/', $szValue)) {
+            throw new ScriptInvokeError($szSetting . " must not contain control characters");
+        }
+        if ($szPattern !== null && !preg_match($szPattern, $szValue)) {
+            throw new ScriptInvokeError($szSetting . " has an invalid value: " . $szValue);
+        }
+        return $szValue;
+    }
+
     function StateMachineSet_wifi_interface($oValue) {
         if (!($oValue instanceof ScriptStringLiteral)) {
             throw new ScriptInvokeError("wifi_interface must be of type string");
@@ -568,7 +583,7 @@ _error:
         if ($oValue->szLiteral === "") {
             $this->szWifiInterface = null;
         } else {
-            $this->szWifiInterface = $oValue->szLiteral;
+            $this->szWifiInterface = self::RequireConfigValue("wifi_interface", $oValue->szLiteral, '/^[A-Za-z0-9_.-]{1,15}$/');
         }
     }
 
@@ -580,7 +595,7 @@ _error:
         if ($oValue->szLiteral === "") {
             $this->szWifiDriver = null;
         } else {
-            $this->szWifiDriver = $oValue->szLiteral;
+            $this->szWifiDriver = self::RequireConfigValue("wifi_driver", $oValue->szLiteral, '/^[A-Za-z0-9_-]+$/');
         }
     }
 
@@ -592,7 +607,7 @@ _error:
         if ($oValue->szLiteral === "") {
             $this->szWifiSsid = null;
         } else {
-            $this->szWifiSsid = $oValue->szLiteral;
+            $this->szWifiSsid = self::RequireConfigValue("wifi_ssid", $oValue->szLiteral);
         }
     }
 
@@ -604,7 +619,7 @@ _error:
         if ($oValue->szLiteral === "") {
             $this->szWifiPassphrase = null;
         } else {
-            $this->szWifiPassphrase = $oValue->szLiteral;
+            $this->szWifiPassphrase = self::RequireConfigValue("wifi_passphrase", $oValue->szLiteral, '/^[\x20-\x7e]{8,63}$/');
         }
     }
 
@@ -728,7 +743,7 @@ _error:
         if ($oValue->szLiteral === "") {
             $this->szDhcp4Domain = null;
         } else {
-            $this->szDhcp4Domain = $oValue->szLiteral;
+            $this->szDhcp4Domain = self::RequireConfigValue("dhcp4_domain", $oValue->szLiteral, '/^[A-Za-z0-9.-]+$/');
         }
     }
 
@@ -886,7 +901,7 @@ _end:
         if ($oValue->szLiteral === "") {
             $this->szSlaacDomain = null;
         } else {
-            $this->szSlaacDomain = $oValue->szLiteral;
+            $this->szSlaacDomain = self::RequireConfigValue("slaac_domain", $oValue->szLiteral, '/^[A-Za-z0-9.-]+$/');
         }
     }
 

@@ -8,16 +8,12 @@
 #include <net/if.h>
 #include <unistd.h>
 #include <errno.h>
+#include <stdbool.h>
 
 #include "common.h"
 
 static int g_hRawSocket = -1;
 static int g_hNetlinkSocket = -1;
-
-#define for_each_nlmsg(n, buf, len)					\
-	for (n = (struct nlmsghdr*)buf;					\
-	     NLMSG_OK(n, (uint32_t)len) && n->nlmsg_type != NLMSG_DONE;	\
-	     n = NLMSG_NEXT(n, len))
 
 #define for_each_rattr(n, buf, len)					\
 	for (n = (struct rtattr*)buf; RTA_OK(n, len); n = RTA_NEXT(n, len))
@@ -123,6 +119,7 @@ int GetInterfaceInfo(interface_info_t *lpInterfaceInfo, const char *szInterface)
         goto _error;
     }
 
+    bool bNetlinkDone = false;
     do {
         stIoVector.iov_base = abNetlinkBuf;
         stIoVector.iov_len = sizeof(abNetlinkBuf);
@@ -139,7 +136,15 @@ int GetInterfaceInfo(interface_info_t *lpInterfaceInfo, const char *szInterface)
             goto _error;
         }
 
-        for_each_nlmsg(lpNetlinkMsg, abNetlinkBuf, dwIpv6Status) {
+        for (
+            lpNetlinkMsg = (struct nlmsghdr *)abNetlinkBuf;
+            NLMSG_OK(lpNetlinkMsg, (uint32_t)dwIpv6Status);
+            lpNetlinkMsg = NLMSG_NEXT(lpNetlinkMsg, dwIpv6Status)
+        ) {
+            if (lpNetlinkMsg->nlmsg_type == NLMSG_DONE) {
+                bNetlinkDone = true;
+                break;
+            }
             if (lpNetlinkMsg->nlmsg_type == NLMSG_ERROR) {
                 dwIpv6Status = -1;
                 goto _error;
@@ -168,7 +173,11 @@ int GetInterfaceInfo(interface_info_t *lpInterfaceInfo, const char *szInterface)
                 }
             }
         }
-    } while (lpNetlinkMsg->nlmsg_type != NLMSG_DONE && lpNetlinkMsg->nlmsg_type != NLMSG_ERROR);
+        /*
+         * the loop above stops either at NLMSG_DONE or when the received data runs out;
+         * in the latter case lpNetlinkMsg no longer points at valid data, so don't read it
+         */
+    } while (!bNetlinkDone);
 
 _success:
 _error:
