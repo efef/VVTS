@@ -56,8 +56,10 @@ class DnsMitm extends Subscribable implements IUnblockable {
         $szType = "?";
         if ($wQd > 0) {
             $dwOffset = 12;
-            $szName = @self::ParseDomainName($abBuf, $dwOffset);
-            if ($dwOffset + 1 < strlen($abBuf)) {
+            $szName = self::ParseDomainName($abBuf, $dwOffset);
+            if ($szName === false) {
+                $szName = "(malformed name)";
+            } else if ($dwOffset + 1 < strlen($abBuf)) {
                 $wType = (ord($abBuf[$dwOffset]) << 8) | ord($abBuf[$dwOffset + 1]);
                 $aTypes = [1 => "A", 28 => "AAAA", 5 => "CNAME", 12 => "PTR", 15 => "MX", 16 => "TXT", 33 => "SRV", 65 => "HTTPS", 64 => "SVCB"];
                 $szType = isset($aTypes[$wType]) ? $aTypes[$wType] : strval($wType);
@@ -78,27 +80,57 @@ class DnsMitm extends Subscribable implements IUnblockable {
         MainLoop::GetInstance()->RegisterObject($this);
     }
 
+    /*
+     * parse a (possibly compressed) domain name starting at $dwOffset
+     * returns the name, or false if the packet is malformed. on success, $dwOffset
+     * is advanced past the name as it appears at the original position.
+     * compression pointers must point strictly backwards, which also guarantees
+     * termination (a pointer loop such as "\xc0\x0c" at offset 12 is rejected).
+     */
     static function ParseDomainName(&$abRequest, &$dwOffset) {
+        $dwLen = strlen($abRequest);
         $szName = "";
         $bSetOffset = true;
         $dwCurOffset = $dwOffset;
+        $dwLowestOffset = $dwOffset;
 
         for(;;) {
+            if ($dwCurOffset >= $dwLen) {
+                return false;
+            }
             $bSegmentLength = ord($abRequest[$dwCurOffset]); $dwCurOffset++;
             if ($bSegmentLength == 0) {
                 break;
             }
             if (($bSegmentLength & 0xc0) == 0xc0) {
+                if ($dwCurOffset >= $dwLen) {
+                    return false;
+                }
+                $dwTarget = (($bSegmentLength & 0x3f) << 8) | ord($abRequest[$dwCurOffset]);
                 if ($bSetOffset) {
                     $dwOffset = $dwCurOffset + 1;
                     $bSetOffset = false;
                 }
-                $dwCurOffset = (($bSegmentLength & 0x3f) << 8) | ord($abRequest[$dwCurOffset]);
+                /* only allow pointers to strictly earlier positions: no loops possible */
+                if ($dwTarget >= $dwLowestOffset) {
+                    return false;
+                }
+                $dwLowestOffset = $dwTarget;
+                $dwCurOffset = $dwTarget;
                 continue;
             }
+            if (($bSegmentLength & 0xc0) != 0) {
+                /* 0x40/0x80 label types are reserved/obsolete */
+                return false;
+            }
+            if ($dwCurOffset + $bSegmentLength > $dwLen) {
+                return false;
+            }
             $szName .= (strlen($szName) == 0) ? "" : ".";
-            for($j = 0; $j < $bSegmentLength; $j++, $dwCurOffset++) {
-                $szName .= $abRequest[$dwCurOffset];
+            $szName .= substr($abRequest, $dwCurOffset, $bSegmentLength);
+            $dwCurOffset += $bSegmentLength;
+            if (strlen($szName) > 255) {
+                return false;
             }
         }
 
@@ -109,6 +141,9 @@ class DnsMitm extends Subscribable implements IUnblockable {
     }
 
     function GenerateResponse(&$abRequest, $szPeer) {
+        if (strlen($abRequest) < 12) {
+            return null;
+        }
         $wQdCount = (ord($abRequest[4]) << 8) | ord($abRequest[5]);
         $dwOffset = 12;
         $wFlags = (ord($abRequest[2]) << 8) | ord($abRequest[3]);
@@ -123,6 +158,10 @@ class DnsMitm extends Subscribable implements IUnblockable {
         for ($i = 0; $i < $wQdCount; $i++) {
             $dwOffsetPreDomainName = $dwOffset;
             $szName = self::ParseDomainName($abRequest, $dwOffset);
+            if ($szName === false || $dwOffset + 4 > strlen($abRequest)) {
+                /* malformed query -- let the upstream server deal with it */
+                return null;
+            }
             $wType = (ord($abRequest[$dwOffset]) << 8) | ord($abRequest[$dwOffset+1]);
             $dwOffset += 2;
             $wClass = (ord($abRequest[$dwOffset]) << 8) | ord($abRequest[$dwOffset+1]);
@@ -152,6 +191,11 @@ class DnsMitm extends Subscribable implements IUnblockable {
             !isset($this->aOverridesAAAA[strtolower($szDomainName)])
         )) {
             /* no overrides set for this domain -> pass through to real DNS server */
+            return null;
+        }
+
+        if ($dwDomainNameOffset > 0xff) {
+            /* answer refers to the query name with an 8-bit pointer below */
             return null;
         }
 
@@ -284,6 +328,10 @@ class DnsMitm extends Subscribable implements IUnblockable {
                 ($hSocket === $this->hClientSocket) ? " -- upstream " . $this->szNextDns . " probably refused the query (ICMP port unreachable)" : "");
             $this->Signal("dns_err", "DNS socket closed");
             $this->Teardown();
+            return;
+        }
+        if (strlen($abBuf) < 12) {
+            self::Log("dropping short DNS packet (%d bytes) from %s", strlen($abBuf), $szPeer);
             return;
         }
         $wTransactionId = (ord($abBuf[0]) << 8) | ord($abBuf[1]);
