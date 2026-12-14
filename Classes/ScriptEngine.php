@@ -290,8 +290,9 @@ _done_write:
         foreach($this->oCurrentState->aStatements as $oStatement) {
             try {
                 $this->EvalStatement($oStatement);
-            } catch (Exception $e) {
-                printf("[-] caught exception: %s\n", $e->getMessage());
+            } catch (\Throwable $e) {
+                /* php errors (TypeError, ValueError, ...) too, so the cleanup still runs */
+                printf("[-] caught %s: %s (%s:%d)\n", get_class($e), $e->getMessage(), $e->getFile(), $e->getLine());
                 MainLoop::GetInstance()->bExit = true;
                 MainLoop::GetInstance()->Wake();
                 return;

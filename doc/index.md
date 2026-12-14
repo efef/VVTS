@@ -52,3 +52,12 @@ At this point, you are ready to run VVTS. VVTS takes a state machine definition 
 sudo php vvts.php state_machines/localnet.stm
 ```
 Make sure you understand `localnet.stm`, and change the name of the network interface and the URL of the server component as appropriate.
+
+### State left behind by an earlier run
+
+Before each test, VVTS checks that an earlier run didn't leave anything behind that would affect the new test: its access point (`vvtsN`) and NAT64 interfaces, helper processes (`hostapd`, `udhcpd`, `radvd`, `tayga`, `arpresponder`, `trafficmonitor`), the routes it added, and connection-tracking (NAT) entries from the previous test's clients. If it finds any, it lists them with the commands to clean them up and doesn't start the test. Rebooting also clears all of it.
+
+* `sudo php vvts.php --check` only runs this check.
+* `sudo php vvts.php --ignore-leftovers <file>` runs the test anyway (results may be unreliable).
+
+Connection-tracking entries usually remain even after a run that cleaned up normally, because Linux keeps tracked connections (for example a VPN client's UDP tunnel) alive for a while after the NAT rules are gone. Checking them needs the `conntrack` tool (`sudo apt install conntrack`). VVTS keeps track of what each run set up in `/run/vvts/state.json`.

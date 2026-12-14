@@ -149,6 +149,9 @@ class AccessPoint implements IUnblockable, IScriptOpaque {
                 ScriptEngine::GetInstance()->SetErrstr("Error configuring interface " . $this->szApInterface);
                 goto _error;
             }
+            RunState::Record("subnets",
+                MiscNet::DwordToIpv4String($this->dwIpv4Address & $dwIpv4Netmask) . "/" . MiscNet::NetmaskToPrefixLength($dwIpv4Netmask)
+            );
 
             if ($this->bDhcp4Enable) {
                 $this->oDhcp4 = new DhcpServer();
@@ -229,6 +232,7 @@ _error:
             }
             /* restore duplicate address detection */
             file_put_contents("/proc/sys/net/ipv6/conf/" . $this->szApInterface . "/accept_dad", "1");
+            RunState::Record("subnets", MiscNet::BinaryToIpv6String($this->abIpv6Address) . "/" . intval($dwIpv6PrefixLen));
 
             if ($this->bSlaacEnable) {
                 $this->oSlaac = new SlaacAdvertiser();
@@ -359,6 +363,7 @@ _error:
                             " del " . escapeshellarg(MiscNet::DwordToIpv4String($dwFirstHalfSubnet)) . "/" . escapeshellarg($dwPrefixLen+1) .
                             " 2>/dev/null"
                         );
+                    RunState::Record("routes", MiscNet::DwordToIpv4String($dwFirstHalfSubnet) . "/" . ($dwPrefixLen+1));
                 }
                 if (!isset($oSecondHalf)) {
                     shell_exec(
@@ -372,6 +377,7 @@ _error:
                             " del " . escapeshellarg(MiscNet::DwordToIpv4String($dwSecondHalfSubnet)) . "/" . escapeshellarg($dwPrefixLen+1) .
                             " 2>/dev/null"
                     );
+                    RunState::Record("routes", MiscNet::DwordToIpv4String($dwSecondHalfSubnet) . "/" . ($dwPrefixLen+1));
                 }
             }
         }
@@ -445,6 +451,7 @@ _skip_ipv4:
                             " del " . escapeshellarg(MiscNet::BinaryToIpv6String($abFirstHalfSubnet)) . "/" . intval($dwPrefixLenHalf) .
                             " 2>/dev/null"
                         );
+                    RunState::Record("routes", MiscNet::BinaryToIpv6String($abFirstHalfSubnet) . "/" . intval($dwPrefixLenHalf));
                 }
                 if (!isset($oSecondHalf)) {
                     shell_exec(
@@ -458,6 +465,7 @@ _skip_ipv4:
                             " del " . escapeshellarg(MiscNet::BinaryToIpv6String($abSecondHalfSubnet)) . "/" . intval($dwPrefixLenHalf) .
                             " 2>/dev/null"
                     );
+                    RunState::Record("routes", MiscNet::BinaryToIpv6String($abSecondHalfSubnet) . "/" . intval($dwPrefixLenHalf));
                 }
 
             }

@@ -13,6 +13,7 @@ class MainLoop {
     var $bExit;
     var $ahUnblockSockets;
     var $aRegisteredTimers;
+    var $bTornDown = false;
 
     static function GetInstance() {
         global $g_oMainLoop;
@@ -104,8 +105,13 @@ class MainLoop {
                     $aSockets = $oObject->Sockets();
                     foreach($aSockets as $hSocket) {
                         if (in_array($hSocket, $aRead, true)) {
-                            if ($oObject->Onunblock($hSocket) === false) {
-                                // goto _end_error;
+                            try {
+                                if ($oObject->Onunblock($hSocket) === false) {
+                                    // goto _end_error;
+                                    $this->bExit = true;
+                                }
+                            } catch (\Throwable $e) {
+                                self::ReportError($e);
                                 $this->bExit = true;
                             }
                         }
@@ -118,18 +124,23 @@ class MainLoop {
             foreach($this->aRegisteredTimers as $i => $oRegisteredTimer) {
                 if ($oRegisteredTimer->dwTimestamp <= $dwCurrentTime) {
                     unset($this->aRegisteredTimers[$i]);
-                    if ($oRegisteredTimer->oObject == NULL) {
-                        if ($oRegisteredTimer->lpArgument == null) {
-                            call_user_func($oRegisteredTimer->lpHandler);
+                    try {
+                        if ($oRegisteredTimer->oObject == NULL) {
+                            if ($oRegisteredTimer->lpArgument == null) {
+                                call_user_func($oRegisteredTimer->lpHandler);
+                            } else {
+                                call_user_func($oRegisteredTimer->lpHandler, $oRegisteredTimer->lpArgument);
+                            }
                         } else {
-                            call_user_func($oRegisteredTimer->lpHandler, $oRegisteredTimer->lpArgument);
+                            if ($oRegisteredTimer->lpArgument == null) {
+                                call_user_func([$oRegisteredTimer->oObject, $oRegisteredTimer->lpHandler]);
+                            } else {
+                                call_user_func([$oRegisteredTimer->oObject, $oRegisteredTimer->lpHandler], $oRegisteredTimer->lpArgument);
+                            }
                         }
-                    } else {
-                        if ($oRegisteredTimer->lpArgument == null) {
-                            call_user_func([$oRegisteredTimer->oObject, $oRegisteredTimer->lpHandler]);
-                        } else {
-                            call_user_func([$oRegisteredTimer->oObject, $oRegisteredTimer->lpHandler], $oRegisteredTimer->lpArgument);
-                        }
+                    } catch (\Throwable $e) {
+                        self::ReportError($e);
+                        $this->bExit = true;
                     }
                 }
             }
@@ -144,9 +155,35 @@ class MainLoop {
         }
 
         // printf("[i] MainLoop exiting\n");
-        foreach($this->aObjects as $oObject) {
-            $oObject->Teardown();
+        $this->TeardownAll();
+    }
+
+    static function ReportError($e) {
+        printf("[-] unhandled %s: %s (%s:%d)\n", get_class($e), $e->getMessage(), $e->getFile(), $e->getLine());
+    }
+
+    /*
+     * undo everything the registered objects set up (access point interface, helper
+     * processes, routes, iptables rules). runs once: after the main loop ends, or from
+     * the shutdown handler in vvts.php when php stops because of an error. a failing
+     * teardown must not stop the others, so each one is guarded.
+     */
+    function TeardownAll() {
+        if ($this->bTornDown) {
+            return;
         }
+        $this->bTornDown = true;
+
+        $bClean = true;
+        foreach($this->aObjects as $oObject) {
+            try {
+                $oObject->Teardown();
+            } catch (\Throwable $e) {
+                printf("[-] error during cleanup of %s: %s\n", get_class($oObject), $e->getMessage());
+                $bClean = false;
+            }
+        }
+        RunState::Finish($bClean);
     }
 }
 

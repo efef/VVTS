@@ -160,6 +160,8 @@ class Nat64 extends Subscribable implements IUnblockable {
         }
 
         $this->szNat64Interface = $this->szInterface . "_nat64";
+        RunState::Record("interfaces", $this->szNat64Interface);
+        RunState::Record("subnets", "192.168.255.0/24"); /* tayga dynamic-pool below */
         $szConfig = "";
         $szConfig .= "tun-device " . $this->szNat64Interface . "\n";
         $szConfig .= "ipv4-addr 192.168.255.1\n";

@@ -46,6 +46,7 @@ class HostApd extends Subscribable implements IUnblockable {
         $this->szApInterface = "vvts" . $i;
 
         printf("[i] creating interface %s\n", $this->szApInterface);
+        RunState::Record("interfaces", $this->szApInterface);
         shell_exec(
             "iw dev " . escapeshellarg($this->szInterface) . " " .
             "interface add " . escapeshellarg($this->szApInterface) . " type __ap " .
